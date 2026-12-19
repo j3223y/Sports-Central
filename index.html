@@ -323,11 +323,12 @@ function render(games,day){
 }
 
 let runId=0;
+const cache=new Map();
 let lastKey="";
 let lastMsg="";
 // silent=true: refresh in place. Old cards stay on screen until new data arrives,
 // and nothing is redrawn when the data hasn't changed.
-async function load(silent=false){
+async function load(silent=false,force=false){
   const id=++runId;
   const day=$("date").value||todayPT();
   const leagues=SPORTS[currentSport]||SPORTS.all;
@@ -335,9 +336,17 @@ async function load(silent=false){
     lastKey="";
     $("status").textContent="";
   }
+  // Reuse results already loaded for this day; only the refresh button forces new requests.
+  const cached=(key,fn)=>{
+    if(!force&&cache.has(key))return cache.get(key);
+    const p=fn();
+    cache.set(key,p);
+    p.catch(()=>cache.delete(key));
+    return p;
+  };
   const [settled,espnLists]=await Promise.all([
-    Promise.allSettled(leagues.map(l=>FETCHERS[l](day))),
-    Promise.all(leagues.map(l=>espnBroadcasts(l,day).catch(()=>[])))
+    Promise.allSettled(leagues.map(l=>cached(`${day}|${l}`,()=>FETCHERS[l](day)))),
+    Promise.all(leagues.map(l=>cached(`espn|${day}|${l}`,()=>espnBroadcasts(l,day)).catch(()=>[])))
   ]);
   if(id!==runId)return;
   const espn={};
@@ -379,7 +388,7 @@ function init(){
   $("date").value=todayPT();
   $("date").onchange=()=>load();
   $("team").oninput=()=>load();
-  $("refresh").onclick=()=>load(true);
+  $("refresh").onclick=()=>load(true,true);
   load();
 }
 init();
