@@ -72,11 +72,9 @@
   </div>
   <div id="status">Loading…</div>
   <div class="grid" id="results"></div>
-  <p class="note">Times are Pacific. Updates automatically every minute while the page is open. Sources: MLB Stats API (MLB), NHL web API (NHL), NBA schedule file on cdn.nba.com (NBA), TheScore feed (NFL, college football, college basketball, soccer). NFL TV channels come from published Week 15 listings (sportsbrackets.net and programminginsider.com) and may change. Other TV listings come from the league feeds where they provide them; many games show "TV: not listed". Confirm key broadcasts on the network's app.</p>
 </main>
 <script>
 const TZ="America/Los_Angeles";
-const REFRESH_MS=60000;
 const dayFmt=new Intl.DateTimeFormat("en-CA",{timeZone:TZ,year:"numeric",month:"2-digit",day:"2-digit"});
 const timeFmt=new Intl.DateTimeFormat("en-US",{timeZone:TZ,hour:"numeric",minute:"2-digit"});
 const longFmt=new Intl.DateTimeFormat("en-US",{timeZone:TZ,weekday:"long",month:"long",day:"numeric"});
@@ -97,26 +95,57 @@ const SPORTS={
 };
 let currentSport="all";
 
-// NFL TV listings, Week 15 (Dec 19–21, 2026). Key: date|away nickname|home nickname.
-// Source: published Week 15 channel guides (sportsbrackets.net, programminginsider.com). Subject to change.
-const NFL_TV={
-  "2026-12-19|seahawks|eagles":"FOX",
-  "2026-12-19|bears|bills":"CBS",
-  "2026-12-20|ravens|steelers":"CBS",
-  "2026-12-20|browns|giants":"CBS",
-  "2026-12-20|jaguars|texans":"CBS",
-  "2026-12-20|colts|titans":"CBS",
-  "2026-12-20|bengals|panthers":"FOX",
-  "2026-12-20|dolphins|packers":"FOX",
-  "2026-12-20|saints|buccaneers":"FOX",
-  "2026-12-20|falcons|commanders":"FOX",
-  "2026-12-20|jets|cardinals":"FOX",
-  "2026-12-21|patriots|chiefs":"ESPN, ABC"
+// TV listings from published schedules. Key: league|date|team|team (nicknames, sorted).
+// Sources: NFL Week 15 channel guides (sportsbrackets.net, programminginsider.com);
+// CFP first round (ESPN press release, SI); Premier League (sport-flash.com). Subject to change.
+const TV={
+  "NFL|2026-12-19|eagles|seahawks":"FOX",
+  "NFL|2026-12-19|bears|bills":"CBS",
+  "NFL|2026-12-20|ravens|steelers":"CBS",
+  "NFL|2026-12-20|browns|giants":"CBS",
+  "NFL|2026-12-20|jaguars|texans":"CBS",
+  "NFL|2026-12-20|colts|titans":"CBS",
+  "NFL|2026-12-20|bengals|panthers":"FOX",
+  "NFL|2026-12-20|dolphins|packers":"FOX",
+  "NFL|2026-12-20|buccaneers|saints":"FOX",
+  "NFL|2026-12-20|commanders|falcons":"FOX",
+  "NFL|2026-12-20|cardinals|jets":"FOX",
+  "NFL|2026-12-21|chiefs|patriots":"ESPN, ABC",
+  "NCAAF|2026-12-19|iowa|tennessee":"ABC, ESPN",
+  "EPL|2026-12-19|chelsea|villa":"NBC",
+  "EPL|2026-12-19|brentford|newcastle":"NBC",
+  "EPL|2026-12-19|bournemouth|coventry":"NBC",
+  "EPL|2026-12-19|liverpool|tottenham":"NBC",
+  "NBA|2026-12-19|blazers|hornets":"DAZN, KUNP",
+  "NHL|2026-12-19|flames|panthers":"NHL Network",
+  "NHL|2026-12-19|blues|capitals":"ESPN+",
+  "NHL|2026-12-19|stars|jets":"Prime Video, ESPN+",
+  "NHL|2026-12-19|devils|bruins":"ESPN+",
+  "NHL|2026-12-19|mammoth|oilers":"ESPN+",
+  "NHL|2026-12-19|canadiens|wild":"Wild+",
+  "NCAAB|2026-12-19|kansas|ohio state":"CBS",
+  "NCAAB|2026-12-19|north carolina|kentucky":"CBS",
+  "NCAAB|2026-12-19|gonzaga|michigan state":"CBS",
+  "NCAAB|2026-12-19|utah state|tulsa":"CBS Sports Network",
+  "NCAAB|2026-12-19|san francisco|george washington":"CBS Sports Network",
+  "NCAAB|2026-12-19|syracuse|providence":"FOX",
+  "NCAAB|2026-12-19|villanova|creighton":"FOX",
+  "NCAAB|2026-12-19|wisconsin|auburn":"ESPN",
+  "NCAAB|2026-12-19|arkansas|arizona":"ESPN",
+  "NCAAB|2026-12-19|south carolina|ucla":"ESPN",
+  "NCAAB|2026-12-19|texas|duke":"ESPN2",
+  "NCAAB|2026-12-19|seton hall|georgetown":"truTV",
+  "NCAAB|2026-12-19|nc state|ole miss":"ESPNU"
 };
-function nflChannels(day,awayName,homeName){
-  const nick=s=>String(s||"").trim().split(" ").pop().toLowerCase();
-  const v=NFL_TV[`${day}|${nick(awayName)}|${nick(homeName)}`];
-  return v?v.split(", "):[];
+function tvFor(league,day,awayName,homeName){
+  const A=String(awayName||"").toLowerCase(), H=String(homeName||"").toLowerCase();
+  const prefix=`${league}|${day}|`;
+  for(const [k,v] of Object.entries(TV)){
+    if(!k.startsWith(prefix))continue;
+    const [x,y]=k.slice(prefix.length).split("|");
+    if((A.includes(x)&&H.includes(y))||(A.includes(y)&&H.includes(x)))return v.split(", ");
+  }
+  return [];
 }
 
 async function getJSON(url){
@@ -203,7 +232,7 @@ async function fetchTheScore(key,day){
     .filter(r=>r.away_team&&r.home_team&&!isNaN(Date.parse(r.game_date)))
     .map(r=>{
       const away=team(r.away_team), home=team(r.home_team), dt=new Date(r.game_date);
-      const channels=key==="NFL"?nflChannels(localDay(dt),away.name,home.name):[];
+      const channels=tvFor(key,localDay(dt),away.name,home.name);
       return game(key,away,home,dt,"pre","",channels);
     })
     .filter(g=>localDay(g.dt)===day);
@@ -246,14 +275,15 @@ function render(games,errors,day){
       const subText=g.state==="in"?"LIVE":g.state==="post"?"Final":"";
       if(g.score)when.append(el("div","sub",g.score+(subText?` · ${subText}`:"")));
       else if(subText)when.append(el("div","sub",subText));
-      if(g.channels.length){
+      const chanList=g.channels.length?g.channels:tvFor(g.league,localDay(g.dt),g.away.name,g.home.name);
+      if(chanList.length){
         const chans=el("div","chans");
-        g.channels.forEach((ch,i)=>{
+        chanList.forEach((ch,i)=>{
           if(i>0)chans.append(el("i","","·"));
           chans.append(el("a","",ch));
         });
         when.append(chans);
-      }else when.append(el("div","none","TV: not listed"));
+      }else when.append(el("div","none","TBD"));
       const star=el("button","icon","☆");star.type="button";star.disabled=true;star.title="Favorite (coming soon)";
       row.append(teams,when,star);
       card.append(row);
@@ -262,7 +292,7 @@ function render(games,errors,day){
   }
   root.replaceChildren(frag);
   $("caption").textContent=longFmt.format(new Date(day+"T12:00:00Z"));
-  let msg=games.length?`${games.length} game${games.length===1?"":"s"}`:`No games found.`;
+  let msg=games.length?`${games.length} game${games.length===1?"":"s"}`:`No games today.`;
   if(errors.length)msg+=` Couldn't load: ${errors.join("; ")}.`;
   return msg;
 }
@@ -318,9 +348,6 @@ function init(){
   $("team").oninput=()=>load();
   $("refresh").onclick=()=>load(true);
   load();
-  // Quiet background updates. Paused while the tab is hidden, refreshed on return.
-  setInterval(()=>{if(!document.hidden)load(true)},REFRESH_MS);
-  document.addEventListener("visibilitychange",()=>{if(!document.hidden)load(true)});
 }
 init();
 </script>
