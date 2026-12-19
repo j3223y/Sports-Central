@@ -122,7 +122,6 @@ const TV={
   "NHL|2026-12-19|stars|jets":"Prime Video, ESPN+",
   "NHL|2026-12-19|devils|bruins":"ESPN+",
   "NHL|2026-12-19|mammoth|oilers":"ESPN+",
-  "NHL|2026-12-19|canadiens|wild":"Wild+",
   "NCAAB|2026-12-19|kansas|ohio state":"CBS",
   "NCAAB|2026-12-19|north carolina|kentucky":"CBS",
   "NCAAB|2026-12-19|gonzaga|michigan state":"CBS",
@@ -151,7 +150,11 @@ const TV={
   "NHL|2026-12-19|kings|blue jackets":"ESPN+, ABTV, CBJNHL",
   "NHL|2026-12-19|canadiens|wild":"ESPN+, MINNHL",
   "NHL|2026-12-19|stars|jets":"ESPN+, Prime Video",
-  "NHL|2026-12-19|sharks|canucks":"ESPN+, NBC Sports BA"
+  "NHL|2026-12-19|sharks|canucks":"ESPN+, NBC Sports BA",
+  "NCAAF|2026-12-19|south dakota|south dakota state":"ABC",
+  "NCAAF|2026-12-19|stephen f. austin|montana state":"ESPN2",
+  "NCAAF|2026-12-19|boise state|texas":"TNT",
+  "NCAAF|2026-12-19|texas tech|miami":"TNT"
 };
 function tvFor(league,day,awayName,homeName){
   const A=String(awayName||"").toLowerCase(), H=String(homeName||"").toLowerCase();
@@ -361,15 +364,20 @@ async function load(silent=false,force=false){
     $("status").textContent="";
   }
   // Reuse results already loaded for this day; only the refresh button forces new requests.
-  const cached=(key,fn)=>{
-    if(!force&&cache.has(key))return cache.get(key);
-    const p=fn();
-    cache.set(key,p);
-    p.catch(()=>cache.delete(key));
-    return p;
+  // Results are saved on the phone per date, so switching sports or reopening the page doesn't reload them.
+  const cached=(key,fn,revive)=>{
+    const k="sc|"+key;
+    if(!force){
+      try{
+        const raw=localStorage.getItem(k);
+        if(raw){const v=JSON.parse(raw);return Promise.resolve(revive?v.map(revive):v)}
+      }catch(e){}
+    }
+    return fn().then(v=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}return v});
   };
+  const reviveGame=g=>({...g,dt:new Date(g.dt)});
   const [settled,espnLists]=await Promise.all([
-    Promise.allSettled(leagues.map(l=>cached(`${day}|${l}`,()=>FETCHERS[l](day)))),
+    Promise.allSettled(leagues.map(l=>cached(`${day}|${l}`,()=>FETCHERS[l](day),reviveGame))),
     Promise.all(leagues.map(l=>cached(`espn|${day}|${l}`,()=>Promise.all([espnBroadcasts(l,day),espnBroadcasts(l,nextDay)]).then(a=>a.flat())).catch(()=>[])))
   ]);
   if(id!==runId)return;
