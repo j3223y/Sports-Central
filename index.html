@@ -20,6 +20,8 @@
   .title{font-size:18px;font-weight:700;letter-spacing:.01em;flex:1;min-width:160px}
   .title small{display:block;font-size:11px;font-weight:400;color:var(--muted);letter-spacing:0}
   .date{width:170px}
+  .refresh-icon{width:36px;height:36px;min-height:36px;flex:0 0 36px;padding:0;border-radius:50%;font-size:18px;line-height:1;display:grid;place-items:center;color:var(--accent);overflow:visible}
+  .refresh-icon:active{transform:rotate(180deg);transition:transform .3s}
 
   .wrap{max-width:1200px;margin:0 auto;padding:12px 16px 24px}
   .tabs{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px;padding-bottom:4px}
@@ -33,7 +35,7 @@
   .head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px;background:var(--field);border-left:3px solid var(--accent);font-weight:700;font-size:13px;letter-spacing:.02em}
   .head span{color:var(--muted);font-weight:400;font-size:12px}
 
-  .row{display:grid;grid-template-columns:minmax(0,1fr) auto 40px 40px;gap:8px;align-items:center;padding:10px 14px;border-top:1px solid var(--line)}
+  .row{display:grid;grid-template-columns:minmax(0,1fr) auto 40px;gap:8px;align-items:center;padding:10px 14px;border-top:1px solid var(--line)}
   .row:first-of-type{border-top:none}
   .row.final{opacity:.6}
   .teams{min-width:0}
@@ -59,6 +61,7 @@
 <header class="bar">
   <div class="bar-in">
     <div class="title">Sports Central<small id="caption">Pacific Time</small></div>
+    <button id="refresh" class="refresh-icon" type="button" aria-label="Refresh now" title="Refresh now">↻</button>
     <input id="date" class="date" type="date" aria-label="Date (Pacific Time)">
   </div>
 </header>
@@ -69,10 +72,11 @@
   </div>
   <div id="status">Loading…</div>
   <div class="grid" id="results"></div>
-  <p class="note">Times are Pacific. Sources: MLB Stats API (MLB), NHL web API (NHL), NBA schedule file on cdn.nba.com (NBA), TheScore feed (NFL, college football, college basketball, soccer). TV listings come from the league feeds where they provide them; many games show "TV: not listed". Confirm key broadcasts on the network's app.</p>
+  <p class="note">Times are Pacific. Updates automatically every minute while the page is open. Sources: MLB Stats API (MLB), NHL web API (NHL), NBA schedule file on cdn.nba.com (NBA), TheScore feed (NFL, college football, college basketball, soccer). NFL TV channels come from published Week 15 listings (sportsbrackets.net and programminginsider.com) and may change. Other TV listings come from the league feeds where they provide them; many games show "TV: not listed". Confirm key broadcasts on the network's app.</p>
 </main>
 <script>
 const TZ="America/Los_Angeles";
+const REFRESH_MS=60000;
 const dayFmt=new Intl.DateTimeFormat("en-CA",{timeZone:TZ,year:"numeric",month:"2-digit",day:"2-digit"});
 const timeFmt=new Intl.DateTimeFormat("en-US",{timeZone:TZ,hour:"numeric",minute:"2-digit"});
 const longFmt=new Intl.DateTimeFormat("en-US",{timeZone:TZ,weekday:"long",month:"long",day:"numeric"});
@@ -92,6 +96,28 @@ const SPORTS={
   all:["NFL","NCAAF","NBA","NCAAB","NHL","MLB","EPL","LALIGA","SERIEA","BUNDESLIGA","UCL","MLS"]
 };
 let currentSport="all";
+
+// NFL TV listings, Week 15 (Dec 19–21, 2026). Key: date|away nickname|home nickname.
+// Source: published Week 15 channel guides (sportsbrackets.net, programminginsider.com). Subject to change.
+const NFL_TV={
+  "2026-12-19|seahawks|eagles":"FOX",
+  "2026-12-19|bears|bills":"CBS",
+  "2026-12-20|ravens|steelers":"CBS",
+  "2026-12-20|browns|giants":"CBS",
+  "2026-12-20|jaguars|texans":"CBS",
+  "2026-12-20|colts|titans":"CBS",
+  "2026-12-20|bengals|panthers":"FOX",
+  "2026-12-20|dolphins|packers":"FOX",
+  "2026-12-20|saints|buccaneers":"FOX",
+  "2026-12-20|falcons|commanders":"FOX",
+  "2026-12-20|jets|cardinals":"FOX",
+  "2026-12-21|patriots|chiefs":"ESPN, ABC"
+};
+function nflChannels(day,awayName,homeName){
+  const nick=s=>String(s||"").trim().split(" ").pop().toLowerCase();
+  const v=NFL_TV[`${day}|${nick(awayName)}|${nick(homeName)}`];
+  return v?v.split(", "):[];
+}
 
 async function getJSON(url){
   const r=await fetch(url,{cache:"no-store"});
@@ -175,7 +201,11 @@ async function fetchTheScore(key,day){
   const team=t=>({name:t?.medium_name??t?.name??t?.full_name??"TBD",logo:t?.logos?.large??""});
   return data
     .filter(r=>r.away_team&&r.home_team&&!isNaN(Date.parse(r.game_date)))
-    .map(r=>game(key,team(r.away_team),team(r.home_team),new Date(r.game_date),"pre","",[]))
+    .map(r=>{
+      const away=team(r.away_team), home=team(r.home_team), dt=new Date(r.game_date);
+      const channels=key==="NFL"?nflChannels(localDay(dt),away.name,home.name):[];
+      return game(key,away,home,dt,"pre","",channels);
+    })
     .filter(g=>localDay(g.dt)===day);
 }
 const FETCHERS={NBA:fetchNBA,NHL:fetchNHL,MLB:fetchMLB};
@@ -193,9 +223,10 @@ function teamRow(t){
   return wrap;
 }
 
+// Builds the cards and returns the status text (without the update time).
 function render(games,errors,day){
   const root=$("results");
-  root.replaceChildren();
+  const frag=document.createDocumentFragment();
   const groups=new Map();
   for(const g of games){
     if(!groups.has(g.league))groups.set(g.league,[]);
@@ -224,26 +255,31 @@ function render(games,errors,day){
         when.append(chans);
       }else when.append(el("div","none","TV: not listed"));
       const star=el("button","icon","☆");star.type="button";star.disabled=true;star.title="Favorite (coming soon)";
-      const alarm=el("button","icon","⏰");alarm.type="button";alarm.disabled=true;alarm.title="Reminder (coming soon)";
-      row.append(teams,when,star,alarm);
+      row.append(teams,when,star);
       card.append(row);
     }
-    root.append(card);
+    frag.append(card);
   }
-  const label=longFmt.format(new Date(day+"T12:00:00Z"));
-  $("caption").textContent=label;
+  root.replaceChildren(frag);
+  $("caption").textContent=longFmt.format(new Date(day+"T12:00:00Z"));
   let msg=games.length?`${games.length} game${games.length===1?"":"s"}`:`No games found.`;
   if(errors.length)msg+=` Couldn't load: ${errors.join("; ")}.`;
-  $("status").textContent=msg;
+  return msg;
 }
 
 let runId=0;
-async function load(){
+let lastKey="";
+let lastMsg="";
+// silent=true: refresh in place. Old cards stay on screen until new data arrives,
+// and nothing is redrawn when the data hasn't changed.
+async function load(silent=false){
   const id=++runId;
   const day=$("date").value||todayPT();
   const leagues=SPORTS[currentSport]||SPORTS.all;
-  $("status").textContent="Loading…";
-  $("results").replaceChildren();
+  if(!silent){
+    lastKey="";
+    $("status").textContent="Loading…";
+  }
   const settled=await Promise.allSettled(leagues.map(l=>FETCHERS[l](day)));
   if(id!==runId)return;
   const games=[],errors=[];
@@ -255,7 +291,12 @@ async function load(){
   const filtered=games
     .filter(g=>!q||g.match.toLowerCase().includes(q))
     .sort((x,y)=>x.dt-y.dt||x.league.localeCompare(y.league));
-  render(filtered,errors,day);
+  const key=day+"|"+JSON.stringify(filtered.map(g=>[g.match,+g.dt,g.state,g.score,g.channels]))+"|"+errors.join(";");
+  if(key!==lastKey){
+    lastKey=key;
+    lastMsg=render(filtered,errors,day);
+  }
+  $("status").textContent=`${lastMsg} · Updated ${timeFmt.format(new Date())} PT`;
 }
 
 function init(){
@@ -273,9 +314,13 @@ function init(){
     chips.append(b);
   }
   $("date").value=todayPT();
-  $("date").onchange=load;
-  $("team").oninput=load;
+  $("date").onchange=()=>load();
+  $("team").oninput=()=>load();
+  $("refresh").onclick=()=>load(true);
   load();
+  // Quiet background updates. Paused while the tab is hidden, refreshed on return.
+  setInterval(()=>{if(!document.hidden)load(true)},REFRESH_MS);
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden)load(true)});
 }
 init();
 </script>
