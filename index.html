@@ -135,7 +135,23 @@ const TV={
   "NCAAB|2026-12-19|south carolina|ucla":"ESPN",
   "NCAAB|2026-12-19|texas|duke":"ESPN2",
   "NCAAB|2026-12-19|seton hall|georgetown":"truTV",
-  "NCAAB|2026-12-19|nc state|ole miss":"ESPNU"
+  "NCAAB|2026-12-19|nc state|ole miss":"ESPNU",
+  "NCAAB|2026-12-19|syracuse|providence":"FOX",
+  "NCAAB|2026-12-19|franklin pierce|delaware state":"MEAC Network",
+  "NCAAB|2026-12-19|murray state|indiana state":"ESPN+",
+  "NCAAB|2026-12-19|monmouth|pennsylvania":"ESPN+",
+  "NCAAB|2026-12-19|rhode island|northeastern":"FloSports",
+  "NCAAB|2026-12-19|south carolina|maryland":"FS1",
+  "NCAAB|2026-12-19|tennessee tech|citadel":"ESPN+",
+  "NCAAB|2026-12-19|stonehill|massachusetts":"ESPN+",
+  "NCAAB|2026-12-19|ball state|miami (oh)":"ESPN+",
+  "NCAAB|2026-12-19|eastern michigan|louisville":"CW",
+  "NCAAB|2026-12-19|kuyper|purdue fort wayne":"ESPN+",
+  "NCAAB|2026-12-19|wright state|temple":"ESPN+",
+  "NHL|2026-12-19|kings|blue jackets":"ESPN+, ABTV, CBJNHL",
+  "NHL|2026-12-19|canadiens|wild":"ESPN+, MINNHL",
+  "NHL|2026-12-19|stars|jets":"ESPN+, Prime Video",
+  "NHL|2026-12-19|sharks|canucks":"ESPN+, NBC Sports BA"
 };
 function tvFor(league,day,awayName,homeName){
   const A=String(awayName||"").toLowerCase(), H=String(homeName||"").toLowerCase();
@@ -251,7 +267,11 @@ async function espnBroadcasts(league,day){
     const c=ev.competitions?.[0]??{};
     const name=side=>c.competitors?.find(x=>x.homeAway===side)?.team?.displayName??"";
     const chans=[...(c.broadcasts??[]).flatMap(b=>b.names??[]),...(c.geoBroadcasts??[]).map(b=>b.media?.shortName??b.media?.name)].map(networkName).filter(Boolean);
-    return {away:name("away"),home:name("home"),channels:[...new Set(chans)]};
+    const scoreOf=side=>c.competitors?.find(x=>x.homeAway===side)?.score;
+    const state=c.status?.type?.state??ev.status?.type?.state??"pre";
+    const aw=scoreOf("away"), hm=scoreOf("home");
+    const score=state!=="pre"&&aw!=null&&hm!=null?`${aw} – ${hm}`:"";
+    return {away:name("away"),home:name("home"),channels:[...new Set(chans)],dt:ev.date,state:["in","post"].includes(state)?state:"pre",score};
   });
 }
 const networkAliases={"nhln":"NHL Network","nhl net":"NHL Network","hbo max":"HBO Max","msg2":"MSG 2","msgb":"MSG-B","alt":"Altitude Sports"};
@@ -357,6 +377,15 @@ async function load(silent=false,force=false){
   leagues.forEach((l,i)=>{espn[l]=espnLists[i]});
   const games=[];
   settled.forEach(r=>{if(r.status==="fulfilled")games.push(...r.value)});
+  // Any league the feed doesn't cover for this date (common for future dates) comes from ESPN's schedule instead.
+  for(const l of leagues){
+    if(games.some(g=>g.league===l))continue;
+    for(const e of espn[l]||[]){
+      const dt=new Date(e.dt);
+      if(isNaN(dt)||localDay(dt)!==day||!e.away||!e.home)continue;
+      games.push(game(l,{name:e.away,logo:""},{name:e.home,logo:""},dt,e.state,e.score,e.channels));
+    }
+  }
   for(const g of games){
     g.channels=[...new Set(g.channels.map(networkName).filter(Boolean))];
     if(!g.channels.length){
