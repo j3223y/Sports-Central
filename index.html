@@ -241,6 +241,33 @@ const FETCHERS={NBA:fetchNBA,NHL:fetchNHL,MLB:fetchMLB};
 for(const key of Object.keys(TSCORE))FETCHERS[key]=day=>fetchTheScore(key,day);
 const LABELS={NFL:"NFL",NCAAF:"College football",NBA:"NBA",NCAAB:"College basketball",NHL:"NHL",MLB:"MLB",EPL:"Premier League",LALIGA:"La Liga",SERIEA:"Serie A",BUNDESLIGA:"Bundesliga",UCL:"Champions League",MLS:"MLS"};
 
+// ESPN scoreboard: used for TV channels when the league feed has none.
+const ESPN_PATHS={NFL:"football/nfl",NBA:"basketball/nba",NHL:"hockey/nhl",MLB:"baseball/mlb",NCAAF:"football/college-football",NCAAB:"basketball/mens-college-basketball",EPL:"soccer/eng.1",LALIGA:"soccer/esp.1",SERIEA:"soccer/ita.1",BUNDESLIGA:"soccer/ger.1",UCL:"soccer/uefa.champions",MLS:"soccer/usa.1"};
+const ESPN_QUERY={NCAAF:"&groups=80",NCAAB:"&groups=50"};
+async function espnBroadcasts(league,day){
+  const d=day.replace(/-/g,"");
+  const data=await getJSON(`https://site.api.espn.com/apis/site/v2/sports/${ESPN_PATHS[league]}/scoreboard?dates=${d}&limit=400${ESPN_QUERY[league]||""}`);
+  return (data.events??[]).map(ev=>{
+    const c=ev.competitions?.[0]??{};
+    const name=side=>c.competitors?.find(x=>x.homeAway===side)?.team?.displayName??"";
+    const chans=(c.broadcasts??[]).flatMap(b=>b.names??[]);
+    return {away:name("away"),home:name("home"),channels:[...new Set(chans)]};
+  });
+}
+function sameTeam(a,b){
+  a=String(a||"").toLowerCase().trim(); b=String(b||"").toLowerCase().trim();
+  if(!a||!b)return false;
+  if(a===b)return true;
+  const [s,l]=a.length<b.length?[a,b]:[b,a];
+  if(l.startsWith(s+" "))return !/^state\b/.test(l.slice(s.length+1));
+  if(l.endsWith(" "+s))return true;
+  const ls=s.split(" ").pop(), ll=l.split(" ").pop();
+  return ls===ll && ls.length>3 && ls!=="state";
+}
+function sameGame(e,away,home){
+  return (sameTeam(e.away,away)&&sameTeam(e.home,home))||(sameTeam(e.away,home)&&sameTeam(e.home,away));
+}
+
 function teamRow(t){
   const wrap=el("div","team");
   if(t.logo){
@@ -253,7 +280,7 @@ function teamRow(t){
 }
 
 // Builds the cards and returns the status text (without the update time).
-function render(games,errors,day){
+function render(games,day){
   const root=$("results");
   const frag=document.createDocumentFragment();
   const groups=new Map();
@@ -292,9 +319,7 @@ function render(games,errors,day){
   }
   root.replaceChildren(frag);
   $("caption").textContent=longFmt.format(new Date(day+"T12:00:00Z"));
-  let msg=games.length?`${games.length} game${games.length===1?"":"s"}`:`No games today.`;
-  if(errors.length)msg+=` Couldn't load: ${errors.join("; ")}.`;
-  return msg;
+  return games.length?"":"No games.";
 }
 
 let runId=0;
@@ -308,25 +333,33 @@ async function load(silent=false){
   const leagues=SPORTS[currentSport]||SPORTS.all;
   if(!silent){
     lastKey="";
-    $("status").textContent="Loading…";
+    $("status").textContent="";
   }
-  const settled=await Promise.allSettled(leagues.map(l=>FETCHERS[l](day)));
+  const [settled,espnLists]=await Promise.all([
+    Promise.allSettled(leagues.map(l=>FETCHERS[l](day))),
+    Promise.all(leagues.map(l=>espnBroadcasts(l,day).catch(()=>[])))
+  ]);
   if(id!==runId)return;
-  const games=[],errors=[];
-  settled.forEach((r,i)=>{
-    if(r.status==="fulfilled")games.push(...r.value);
-    else errors.push(`${LABELS[leagues[i]]} (${r.reason?.message??"failed"})`);
-  });
+  const espn={};
+  leagues.forEach((l,i)=>{espn[l]=espnLists[i]});
+  const games=[];
+  settled.forEach(r=>{if(r.status==="fulfilled")games.push(...r.value)});
+  for(const g of games){
+    if(!g.channels.length){
+      const hit=(espn[g.league]||[]).find(e=>sameGame(e,g.away.name,g.home.name));
+      if(hit&&hit.channels.length)g.channels=hit.channels;
+    }
+  }
   const q=$("team").value.trim().toLowerCase();
   const filtered=games
     .filter(g=>!q||g.match.toLowerCase().includes(q))
     .sort((x,y)=>x.dt-y.dt||x.league.localeCompare(y.league));
-  const key=day+"|"+JSON.stringify(filtered.map(g=>[g.match,+g.dt,g.state,g.score,g.channels]))+"|"+errors.join(";");
+  const key=day+"|"+JSON.stringify(filtered.map(g=>[g.match,+g.dt,g.state,g.score,g.channels]));
   if(key!==lastKey){
     lastKey=key;
-    lastMsg=render(filtered,errors,day);
+    lastMsg=render(filtered,day);
   }
-  $("status").textContent=`${lastMsg} · Updated ${timeFmt.format(new Date())} PT`;
+  $("status").textContent=lastMsg;
 }
 
 function init(){
