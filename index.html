@@ -319,7 +319,7 @@ function render(games,day){
   }
   root.replaceChildren(frag);
   $("caption").textContent=longFmt.format(new Date(day+"T12:00:00Z"));
-  return games.length?"":"No games.";
+  return games.length?"":"No games today.";
 }
 
 let runId=0;
