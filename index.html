@@ -250,10 +250,12 @@ async function espnBroadcasts(league,day){
   return (data.events??[]).map(ev=>{
     const c=ev.competitions?.[0]??{};
     const name=side=>c.competitors?.find(x=>x.homeAway===side)?.team?.displayName??"";
-    const chans=(c.broadcasts??[]).flatMap(b=>b.names??[]);
+    const chans=[...(c.broadcasts??[]).flatMap(b=>b.names??[]),...(c.geoBroadcasts??[]).map(b=>b.media?.shortName??b.media?.name)].map(networkName).filter(Boolean);
     return {away:name("away"),home:name("home"),channels:[...new Set(chans)]};
   });
 }
+const networkAliases={"nhln":"NHL Network","nhl net":"NHL Network","hbo max":"HBO Max","msg2":"MSG 2","msgb":"MSG-B","alt":"Altitude Sports"};
+function networkName(raw){const s=String(raw??"").trim();return s?(networkAliases[s.toLowerCase()]??s):""}
 function sameTeam(a,b){
   a=String(a||"").toLowerCase().trim(); b=String(b||"").toLowerCase().trim();
   if(!a||!b)return false;
@@ -331,6 +333,8 @@ let lastMsg="";
 async function load(silent=false,force=false){
   const id=++runId;
   const day=$("date").value||todayPT();
+  // ESPN files some late-evening Pacific games under the next Eastern date, so check both days.
+  const nextDay=new Date(new Date(day+"T12:00:00Z").getTime()+864e5).toISOString().slice(0,10);
   const leagues=SPORTS[currentSport]||SPORTS.all;
   if(!silent){
     lastKey="";
@@ -346,7 +350,7 @@ async function load(silent=false,force=false){
   };
   const [settled,espnLists]=await Promise.all([
     Promise.allSettled(leagues.map(l=>cached(`${day}|${l}`,()=>FETCHERS[l](day)))),
-    Promise.all(leagues.map(l=>cached(`espn|${day}|${l}`,()=>espnBroadcasts(l,day)).catch(()=>[])))
+    Promise.all(leagues.map(l=>cached(`espn|${day}|${l}`,()=>Promise.all([espnBroadcasts(l,day),espnBroadcasts(l,nextDay)]).then(a=>a.flat())).catch(()=>[])))
   ]);
   if(id!==runId)return;
   const espn={};
@@ -354,6 +358,7 @@ async function load(silent=false,force=false){
   const games=[];
   settled.forEach(r=>{if(r.status==="fulfilled")games.push(...r.value)});
   for(const g of games){
+    g.channels=[...new Set(g.channels.map(networkName).filter(Boolean))];
     if(!g.channels.length){
       const hit=(espn[g.league]||[]).find(e=>sameGame(e,g.away.name,g.home.name));
       if(hit&&hit.channels.length)g.channels=hit.channels;
